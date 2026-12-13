@@ -4,7 +4,7 @@ The site operator pays for their existing database and application hosting. This
 
 ## Local measurements
 
-The [replay](./measure.mjs) runs the [prototype](https://github.com/justincavery/emdash/commit/615b7a57e7376e7553a6ea7a5647d096d8f35af0) handlers with EmDash's D1 dialect and an isolated Miniflare database. It records `meta.rows_read`, `rows_written` and `size_after` with synthetic 26-character comment IDs. The baseline uses the existing status query with its 51-row limit, including the lookahead row. The tables have the relevant comment and entry indexes, six collections and five sample fields per collection. Measurements exclude log-in, the unchanged badge counts and framework initialization.
+The [replay](./measure.mjs) runs the [prototype](https://github.com/justincavery/emdash/compare/main...feat/comment-moderation-context) handlers with EmDash's D1 dialect and an isolated Miniflare database. It records `meta.rows_read`, `rows_written` and `size_after` with synthetic 26-character comment IDs. The baseline uses the existing status query with its 51-row limit, including the lookahead row. The tables have the relevant comment and entry indexes, six collections and five sample fields per collection. Measurements exclude log-in, the unchanged badge counts and framework initialization.
 
 | Inbox request                               | Previous rows read | Prototype rows read | Additional rows | Prototype SQL statements |
 | ------------------------------------------- | -----------------: | ------------------: | --------------: | -----------------------: |

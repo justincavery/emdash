@@ -1,6 +1,6 @@
 # Comment moderation in context
 
-[Feature plan](https://github.com/justincavery/emdash/blob/design/comment-moderation-context/proposals/comment-moderation-context.md) · [Prototype code](https://github.com/justincavery/emdash/commit/615b7a57e7376e7553a6ea7a5647d096d8f35af0) · [Running cost and replay](./cost.md)
+[Feature plan](https://github.com/justincavery/emdash/blob/design/comment-moderation-context/proposals/comment-moderation-context.md) · [Prototype code](https://github.com/justincavery/emdash/compare/main...feat/comment-moderation-context) · [Running cost and replay](./cost.md)
 
 A suggestion about redirects makes sense below a question about moving a blog. The moderator can now read the question, check the post and decide whether to approve the reply in one place.
 
@@ -87,7 +87,9 @@ Existing Arabic messages come from the project catalog. Newly introduced strings
 
 ## Verification
 
-Tested on 13 December 2026 against [upstream main at 5b8f9f8](https://github.com/emdash-cms/emdash/commit/5b8f9f80e3ca4e55094514aacc9abfcb13b6877e). The prototype is [615b7a5](https://github.com/justincavery/emdash/commit/615b7a57e7376e7553a6ea7a5647d096d8f35af0). The root build, package type checks, quick and type-aware lint, formatting checks and documentation build passed.
+On 13 December 2026, the [updated prototype at af826b0](https://github.com/justincavery/emdash/tree/af826b0e4dd436fb0e6ea6e6088223604639290e) passed the tests below against [upstream main at a956460](https://github.com/emdash-cms/emdash/commit/a956460a14c09ddf8bdd2f33c51629acd06419bb). The root build, package type checks, quick and type-aware lint, formatting checks and documentation build passed.
+
+The screenshots show [5b8f9f8](https://github.com/emdash-cms/emdash/commit/5b8f9f80e3ca4e55094514aacc9abfcb13b6877e) before the change and [615b7a5](https://github.com/justincavery/emdash/commit/615b7a57e7376e7553a6ea7a5647d096d8f35af0) after it. The [full feature diff](https://github.com/justincavery/emdash/compare/main...feat/comment-moderation-context) remained byte-for-byte identical after the upstream update.
 
 | Coverage                                                                                                  | Result                                                                                                                   |
 | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
