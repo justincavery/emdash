@@ -39,6 +39,21 @@ const comments = [
 	}),
 	makeComment({
 		id: "comment-2",
+		entry: {
+			title: "Longevous".repeat(20),
+			slug: "long",
+			status: "published",
+			locale: "en",
+			publishedAt: createdAt,
+		},
+		parentId: "parent",
+		parent: {
+			id: "parent",
+			authorName: "LongName".repeat(20),
+			excerpt: "Hello",
+			createdAt,
+			status: "approved",
+		},
 		authorName: "Sam",
 		authorEmail: "sam@example.io",
 		body: "Cheap watches here https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -107,13 +122,18 @@ describe("Comment inbox at phone width", () => {
 					screen.getByRole("columnheader", { name, includeHidden: true }).element(),
 				).not.toBeVisible();
 			}
-			for (const { authorName, body, collection } of comments) {
+			for (const { authorName, body, collection, entry } of comments) {
 				const cell = page.elementLocator(
 					screen.getByRole("button", { name: authorName, exact: true }).element().closest("td")!,
 				);
 				await expect.element(cell.getByRole("button", { name: body.slice(0, 20) })).toBeVisible();
 				await expect.element(cell.getByText(collection, { exact: true })).toBeVisible();
 				await expect.element(cell.getByText(commentDate, { exact: true })).toBeVisible();
+				if (entry) {
+					const title = cell.getByRole("link", { name: entry.title });
+					await expect.element(title).toBeVisible();
+					expectInside(title.element(), box);
+				}
 				expectInside(cell.element(), box);
 			}
 

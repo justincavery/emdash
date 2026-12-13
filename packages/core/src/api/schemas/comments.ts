@@ -44,6 +44,16 @@ export const commentBulkBody = z
 	})
 	.meta({ id: "CommentBulkBody" });
 
+export const commentDetailQuery = z
+	.object({
+		replies: z
+			.enum(["0", "1"])
+			.optional()
+			.meta({ description: "Include a page of direct reply excerpts, oldest first." }),
+		cursor: z.string().max(2048).optional(),
+	})
+	.meta({ id: "CommentDetailQuery" });
+
 export const commentListQuery = z
 	.object({
 		status: z.enum(["pending", "approved", "spam", "trash"]).optional(),
@@ -87,6 +97,16 @@ export const publicCommentSchema: z.ZodObject<{
 	})
 	.meta({ id: "PublicComment" });
 
+const commentPreviewSchema = z
+	.object({
+		id: z.string(),
+		authorName: z.string(),
+		status: commentStatusValues,
+		excerpt: z.string(),
+		createdAt: z.string(),
+	})
+	.meta({ id: "CommentPreview" });
+
 /** Admin comment with full details */
 export const commentSchema = z
 	.object({
@@ -99,6 +119,21 @@ export const commentSchema = z
 		status: commentStatusValues,
 		parentId: z.string().nullable(),
 		ipHash: z.string().nullable(),
+		entry: z
+			.object({
+				title: z.string(),
+				slug: z.string().nullable(),
+				locale: z.string(),
+				status: z.string(),
+				publishedAt: z.string().nullable(),
+			})
+			.nullable()
+			.optional(),
+		parent: commentPreviewSchema.nullable().optional(),
+		hasReplies: z.boolean().optional(),
+		replies: z
+			.object({ items: z.array(commentPreviewSchema), nextCursor: z.string().optional() })
+			.optional(),
 		createdAt: z.string(),
 		updatedAt: z.string(),
 	})

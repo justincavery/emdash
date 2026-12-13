@@ -1,8 +1,9 @@
 import { i18n } from "@lingui/core";
 import * as React from "react";
-import { beforeAll, beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, it, expect, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
+import { commentEntryUrl } from "../../src/components/comments/CommentEntry.js";
 import { CommentInbox } from "../../src/components/comments/CommentInbox";
 import type { AdminComment, BulkAction, CommentCounts } from "../../src/lib/api/comments.js";
 // @ts-ignore — compiled lingui catalog has no .d.ts
@@ -28,6 +29,14 @@ const sampleComment: AdminComment = {
 	moderationMetadata: null,
 	createdAt: new Date("2026-01-01T00:00:00Z").toISOString(),
 	updatedAt: new Date("2026-01-01T00:00:00Z").toISOString(),
+};
+
+const entry = {
+	title: "Moving a blog",
+	slug: "old-links",
+	locale: "fr",
+	status: "published",
+	publishedAt: "2026-03-01T00:00:00Z",
 };
 
 const counts: CommentCounts = { pending: 1, approved: 0, spam: 0, trash: 0 };
@@ -58,6 +67,9 @@ const noopProps = {
 describe("CommentInbox", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+	});
+	afterEach(() => {
+		vi.restoreAllMocks();
 	});
 
 	it("keeps status switching wired through the page header", async () => {
@@ -208,6 +220,159 @@ describe("CommentInbox", () => {
 		await screen.getByRole("button", { name: "Author Dash", exact: true }).click();
 
 		await expect.element(screen.getByRole("heading", { name: "Comment Detail" })).toBeVisible();
+	});
+
+	it("links the entry on the site and shows the parent without changing the moderation target", async () => {
+		const reply = {
+			...sampleComment,
+			entry,
+			parentId: "root",
+			parent: {
+				id: "root",
+				authorName: "Kim",
+				excerpt: "Do the old links still work?",
+				status: "approved" as const,
+				createdAt: sampleComment.createdAt,
+			},
+		};
+		const screen = await render(
+			<CommentInbox
+				{...noopProps}
+				comments={[reply]}
+				collections={{ posts: { label: "Posts", urlPattern: "/{year}/{slug}/" } }}
+				i18n={{ defaultLocale: "en", locales: ["en", "fr"] }}
+				basePath="/journal"
+			/>,
+		);
+		const row = screen.getByRole("row").filter({ hasText: "Author Dash" });
+		const title = row.getByRole("link", { name: /Moving a blog/ }).first();
+		await expect.element(title).toHaveAttribute("href", "/journal/fr/2026/old-links/");
+		await expect.element(title).toHaveAttribute("target", "_blank");
+		await expect.element(row.getByText("In reply to Kim").first()).toBeInTheDocument();
+		await row.getByRole("button", { name: "Author Dash", exact: true }).click();
+		const panel = page.getByRole("dialog", { name: "Comment Detail" });
+		await expect
+			.element(panel.getByRole("link", { name: /Moving a blog/ }))
+			.toHaveAttribute("href", "/journal/fr/2026/old-links/");
+		await expect.element(panel.getByText(reply.parent.excerpt)).toBeVisible();
+		expect(panel.getByRole("link", { name: "View comment" }).query()).toBeNull();
+		panel.getByRole("button", { name: "Approve", exact: true }).element().click();
+		expect(noopProps.onCommentStatusChange).toHaveBeenCalledWith(reply.id, "approved");
+	});
+
+	it("avoids public links for drafts, non-routable collections and invalid patterns", () => {
+		const post = { ...sampleComment, entry };
+		const collection = { label: "Posts", urlPattern: "/{slug}/" };
+		expect(commentEntryUrl(post, collection, undefined)).toBe("/old-links/");
+		const noSlug = { ...post, entry: { ...entry, slug: null } };
+		expect(commentEntryUrl(noSlug, collection, undefined)).toBeUndefined();
+		expect(commentEntryUrl(noSlug, { ...collection, urlPattern: "/story/{id}" }, undefined)).toBe(
+			"/story/" + post.contentId,
+		);
+		expect(
+			commentEntryUrl({ ...post, entry: { ...entry, status: "draft" } }, collection, undefined),
+		).toBeUndefined();
+		expect(commentEntryUrl(post, { ...collection, routable: false }, undefined)).toBeUndefined();
+		for (const urlPattern of ["//example.org/{slug}", "/{missing}/{slug}", "javascript:alert(1)"])
+			expect(commentEntryUrl(post, { ...collection, urlPattern }, undefined)).toBeUndefined();
+	});
+
+	it("loads replies on demand, retries a failed page and keeps the selected comment in view", async () => {
+		const root = { ...sampleComment, entry, status: "approved" as const, hasReplies: true };
+		const reply = {
+			id: "r1",
+			authorName: "Morgan",
+			status: "pending",
+			excerpt: "First reply",
+			createdAt: root.createdAt,
+		};
+		const fetch = vi
+			.spyOn(window, "fetch")
+			.mockResolvedValueOnce(
+				Response.json({
+					success: true,
+					data: { replies: { items: [reply], nextCursor: "continue+" } },
+				}),
+			)
+			.mockResolvedValueOnce(
+				Response.json({ success: false, error: { message: "Unable to read" } }, { status: 500 }),
+			)
+			.mockResolvedValueOnce(
+				Response.json({
+					success: true,
+					data: { replies: { items: [{ ...reply, id: "r2", excerpt: "Second reply" }] } },
+				}),
+			);
+		const screen = await render(<CommentInbox {...noopProps} comments={[root]} />);
+		await expect.element(screen.getByText("Has replies")).toBeVisible();
+		expect(fetch).not.toHaveBeenCalled();
+		await screen.getByRole("button", { name: root.authorName, exact: true }).click();
+		const panel = page.getByRole("dialog", { name: "Comment Detail" });
+		await expect
+			.element(panel.getByRole("link", { name: "View comment" }))
+			.toHaveAttribute("href", `/posts/old-links#comment-${root.id}`);
+		await expect.element(panel.getByText("First reply")).toBeVisible();
+		panel.getByRole("button", { name: "Show more replies" }).element().click();
+		await expect.element(panel.getByRole("alert")).toBeVisible();
+		await expect.element(panel.getByText("First reply")).toBeVisible();
+		panel.getByRole("button", { name: "Try again" }).element().click();
+		await expect.element(panel.getByText("Second reply")).toBeVisible();
+		expect(panel.getByRole("listitem").elements()).toHaveLength(2);
+		expect(fetch).toHaveBeenCalledTimes(3);
+		expect(fetch.mock.calls[1][0]).toBe(
+			`/_emdash/api/admin/comments/${root.id}?replies=1&cursor=continue%2B`,
+		);
+		expect(fetch.mock.calls[2][0]).toBe(fetch.mock.calls[1][0]);
+		panel.getByRole("button", { name: "Delete Permanently" }).element().click();
+		await expect
+			.element(
+				page.getByText(
+					"This will permanently delete this comment and its replies. This action cannot be undone.",
+				),
+			)
+			.toBeVisible();
+		expect(noopProps.onCommentDelete).not.toHaveBeenCalled();
+	});
+
+	it("warns when a bulk deletion would remove unselected replies", async () => {
+		const screen = await render(
+			<CommentInbox {...noopProps} comments={[{ ...sampleComment, hasReplies: true }]} />,
+		);
+		await screen.getByRole("checkbox", { name: "Select comment by Author Dash" }).click();
+		await screen.getByRole("button", { name: "Delete", exact: true }).click();
+		await expect
+			.element(
+				page.getByText("Permanently delete 1 comment and its replies? This cannot be undone."),
+			)
+			.toBeVisible();
+	});
+
+	it("shows links beyond the excerpt without making a commenter's URL clickable", async () => {
+		const body =
+			"More details ".repeat(15) + "https://guide.example.org and https://docs.example.org.";
+		const screen = await render(
+			<CommentInbox {...noopProps} comments={[{ ...sampleComment, body }]} />,
+		);
+		await expect.element(screen.getByText("2 links")).toBeVisible();
+		expect(screen.getByRole("link").query()).toBeNull();
+	});
+
+	it("can moderate a reply even when its entry and parent are gone", async () => {
+		const screen = await render(
+			<CommentInbox
+				{...noopProps}
+				comments={[{ ...sampleComment, parentId: "missing", parent: null, entry: null }]}
+			/>,
+		);
+		await screen.getByRole("button", { name: "Author Dash", exact: true }).click();
+		const panel = page.getByRole("dialog", { name: "Comment Detail" });
+		await expect.element(panel.getByText("Original comment unavailable")).toBeVisible();
+		await expect.element(panel.getByText(sampleComment.contentId)).toBeVisible();
+		expect(panel.getByRole("link").query()).toBeNull();
+		await userEvent.keyboard("{Escape}");
+		await expect
+			.element(screen.getByRole("button", { name: "Author Dash", exact: true }))
+			.toHaveFocus();
 	});
 
 	it("asks before deleting the selected comments and deletes nothing on cancel", async () => {

@@ -670,6 +670,10 @@ Disabling search preserves the stored tokenizer for the next enable operation. T
 
 Public comment submissions enter the moderation queue. Admin comment operations list all statuses, return counts, update one status, perform bulk moderation, and permanently delete a comment. A `429` response means the submission rate limit was reached.
 
+`GET /_emdash/api/admin/comments` includes the entry title, slug, locale, status and publication date in `entry`. This field is `null` if the entry is unavailable or the moderator lacks permission to read content and drafts. Each item also includes a `parent` preview when available and a `hasReplies` flag. Status and search filters apply to the selected comments. The parent can have a different status.
+
+To review a thread, call `GET /_emdash/api/admin/comments/{id}?replies=1`. The response adds up to 10 direct replies in `data.replies.items`, oldest first, across all moderation statuses. Pass `data.replies.nextCursor` as `cursor` with `replies=1` to fetch the next page. Previews include the comment ID, author name, status, creation date and a plain-text excerpt of up to 240 characters followed by an ellipsis if truncated.
+
 Redirect operations manage redirect rules and the recorded 404 log separately. Pruning removes entries selected by the request body, while `DELETE /redirects/404s` clears the entire log. Neither operation deletes redirect rules.
 
 <Aside type="caution">

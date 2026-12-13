@@ -3196,6 +3196,8 @@ function CommentsPage() {
 			isLoading={isLoading}
 			nextCursor={lastPage?.nextCursor}
 			collections={manifest?.collections ?? {}}
+			i18n={manifest?.i18n}
+			basePath={manifest?.basePath}
 			activeStatus={activeStatus}
 			onStatusChange={setActiveStatus}
 			collectionFilter={collectionFilter}

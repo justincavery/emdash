@@ -8,12 +8,18 @@ import { sql, type Kysely, type RawBuilder } from "kysely";
 
 import { clientNetwork } from "../../auth/rate-limit.js";
 import { CommentRepository } from "../../database/repositories/comment.js";
-import type { Comment, CommentStatus, PublicComment } from "../../database/repositories/comment.js";
-import { InvalidCursorError } from "../../database/repositories/types.js";
+import type {
+	Comment,
+	CommentPreview,
+	CommentStatus,
+	PublicComment,
+} from "../../database/repositories/comment.js";
+import { InvalidCursorError, type FindManyResult } from "../../database/repositories/types.js";
 import type { Database } from "../../database/types.js";
 import { IdentifierError, validateIdentifier } from "../../database/validate.js";
 import { isMissingTableError } from "../../utils/db-errors.js";
 import type { ApiResult } from "../types.js";
+import { attachCommentEntries, type ModerationComment } from "./comment-entries.js";
 
 // ---------------------------------------------------------------------------
 // Public: Entry visibility
@@ -121,13 +127,14 @@ export async function handleCommentList(
 export async function handleCommentInbox(
 	db: Kysely<Database>,
 	options: {
+		includeEntries?: boolean;
 		status?: CommentStatus;
 		collection?: string;
 		search?: string;
 		limit?: number;
 		cursor?: string;
 	} = {},
-): Promise<ApiResult<{ items: Comment[]; nextCursor?: string }>> {
+): Promise<ApiResult<{ items: ModerationComment[]; nextCursor?: string }>> {
 	try {
 		const repo = new CommentRepository(db);
 		const status = options.status ?? "pending";
@@ -142,7 +149,9 @@ export async function handleCommentInbox(
 		return {
 			success: true,
 			data: {
-				items: result.items,
+				items: options.includeEntries
+					? await attachCommentEntries(db, result.items)
+					: result.items.map((item) => ({ ...item, entry: null })),
 				nextCursor: result.nextCursor,
 			},
 		};
@@ -194,7 +203,8 @@ export async function handleCommentCounts(
 export async function handleCommentGet(
 	db: Kysely<Database>,
 	id: string,
-): Promise<ApiResult<Comment>> {
+	options: { replies?: boolean; cursor?: string } = {},
+): Promise<ApiResult<Comment & { replies?: FindManyResult<CommentPreview> }>> {
 	try {
 		const repo = new CommentRepository(db);
 		const comment = await repo.findById(id);
@@ -206,8 +216,14 @@ export async function handleCommentGet(
 			};
 		}
 
+		if (options.replies) {
+			const replies = await repo.findReplyPreviews(comment, options.cursor);
+			return { success: true, data: { ...comment, replies } };
+		}
 		return { success: true, data: comment };
 	} catch (error) {
+		if (error instanceof InvalidCursorError)
+			return { success: false, error: { code: "INVALID_CURSOR", message: error.message } };
 		console.error("Comment get error:", error);
 		return {
 			success: false,

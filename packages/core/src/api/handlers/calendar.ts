@@ -13,8 +13,8 @@ import {
 	encodeCursor,
 } from "../../database/repositories/types.js";
 import type { Database } from "../../database/types.js";
-import { validateIdentifier } from "../../database/validate.js";
 import type { ApiResult } from "../types.js";
+import { entryTitleExpressions } from "./entry-titles.js";
 
 export type CalendarEntryKind = "published" | "scheduled";
 
@@ -42,7 +42,6 @@ export interface CalendarEntriesParams {
 
 const KINDS: readonly CalendarEntryKind[] = ["published", "scheduled"];
 const KIND_COLUMN = { published: "published_at", scheduled: "scheduled_at" } as const;
-const TITLE_FIELD_TYPES = ["string", "text", "slug"];
 const SLUG_PATTERN = /^[a-z][a-z0-9_]*$/;
 
 interface Stream {
@@ -107,54 +106,11 @@ function decodeCalendarCursor(cursor: string): CalendarCursor {
 	return { at, collection, kind, id };
 }
 
-/**
- * Title columns follow the admin's rule: the collection's title field, then
- * `title`, then `name`, skipping empty values, then the slug and the id. A
- * `title_field` that names no text field is ignored.
- */
 async function loadStreams(db: Kysely<Database>): Promise<Stream[]> {
-	const rows = await db
-		.selectFrom("_emdash_collections as c")
-		.leftJoin("_emdash_fields as f", (join) =>
-			join
-				.onRef("f.collection_id", "=", "c.id")
-				.on("f.type", "in", TITLE_FIELD_TYPES)
-				.on((eb) =>
-					eb.or([
-						eb("f.slug", "in", ["title", "name"]),
-						eb("f.slug", "=", eb.ref("c.title_field")),
-					]),
-				),
-		)
-		.select(["c.slug as slug", "c.title_field as title_field", "f.slug as field"])
-		.where("c.hidden", "=", 0)
-		.execute();
-
-	const collections = new Map<string, { titleField: string | null; fields: Set<string> }>();
-	for (const row of rows) {
-		const collection = collections.get(row.slug) ?? {
-			titleField: row.title_field,
-			fields: new Set<string>(),
-		};
-		if (row.field) collection.fields.add(row.field);
-		collections.set(row.slug, collection);
-	}
-
-	return [...collections.entries()]
+	const titles = await entryTitleExpressions(db);
+	return [...titles.entries()]
 		.toSorted(([a], [b]) => compareText(a, b))
-		.flatMap(([slug, { titleField, fields }]) => {
-			validateIdentifier(slug, "collection slug");
-			const columns = [...new Set([titleField, "title", "name"])].filter(
-				(column): column is string => !!column && fields.has(column),
-			);
-			const title = sql<string>`COALESCE(${sql.join(
-				[...columns, "slug"].map((column) => {
-					validateIdentifier(column, "title column");
-					return sql`NULLIF(${sql.ref(column)}, '')`;
-				}),
-			)}, id)`;
-			return KINDS.map((kind) => ({ collection: slug, kind, title }));
-		});
+		.flatMap(([collection, title]) => KINDS.map((kind) => ({ collection, kind, title })));
 }
 
 function keysetCondition(stream: Stream, cursor: CalendarCursor | undefined) {

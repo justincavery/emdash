@@ -7,8 +7,11 @@
 
 import { Badge, Button, Checkbox, DropdownMenu, Select } from "@cloudflare/kumo";
 import { plural } from "@lingui/core/macro";
-import { useLingui } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import {
+	ArrowBendUpLeft,
+	ChatTeardropText,
+	LinkSimple,
 	Check,
 	CheckCircle,
 	ClockCountdown,
@@ -18,6 +21,7 @@ import {
 } from "@phosphor-icons/react";
 import * as React from "react";
 
+import type { AdminManifest } from "../../lib/api/client.js";
 import type {
 	AdminComment,
 	CommentCounts,
@@ -41,6 +45,7 @@ import {
 import { PageHeader } from "../PageHeader.js";
 import { TableToolbarSearch } from "../TableToolbar.js";
 import { CommentDetail } from "./CommentDetail.js";
+import { CommentEntry, commentEntryUrl, type CommentCollection } from "./CommentEntry.js";
 
 // ---------------------------------------------------------------------------
 // Props
@@ -51,7 +56,9 @@ export interface CommentInboxProps {
 	counts: CommentCounts;
 	isLoading: boolean;
 	nextCursor?: string;
-	collections: Record<string, { label: string }>;
+	collections: Record<string, CommentCollection>;
+	i18n?: AdminManifest["i18n"];
+	basePath?: string;
 	activeStatus: CommentStatus;
 	onStatusChange: (status: CommentStatus) => void;
 	collectionFilter: string;
@@ -93,6 +100,8 @@ export function CommentInbox({
 	isLoading,
 	nextCursor,
 	collections,
+	i18n,
+	basePath,
 	activeStatus,
 	onStatusChange,
 	collectionFilter,
@@ -185,6 +194,9 @@ export function CommentInbox({
 	for (const [slug, config] of Object.entries(collections)) {
 		collectionItems[slug] = config.label;
 	}
+
+	const entryUrl = (comment: AdminComment) =>
+		commentEntryUrl(comment, collections[comment.collection], i18n, basePath);
 
 	const searchPlaceholder = t`Search comments...`;
 
@@ -374,6 +386,7 @@ export function CommentInbox({
 								<CommentRow
 									key={comment.id}
 									comment={comment}
+									entryUrl={entryUrl(comment)}
 									isSelected={selected.has(comment.id)}
 									onToggle={() => toggleOne(comment.id)}
 									onRowClick={() => setDetailComment(comment)}
@@ -436,6 +449,7 @@ export function CommentInbox({
 			{detailComment && (
 				<CommentDetail
 					comment={detailComment}
+					entryUrl={entryUrl(detailComment)}
 					onClose={() => setDetailComment(null)}
 					onStatusChange={(id, status) => {
 						void onCommentStatusChange(id, status).then(clearSelection);
@@ -459,7 +473,11 @@ export function CommentInbox({
 					onDeleteErrorReset();
 				}}
 				title={t`Delete Comment?`}
-				description={t`This will permanently delete this comment. This action cannot be undone.`}
+				description={
+					comments.find((comment) => comment.id === deleteId)?.hasReplies
+						? t`This will permanently delete this comment and its replies. This action cannot be undone.`
+						: t`This will permanently delete this comment. This action cannot be undone.`
+				}
 				confirmLabel={t`Delete`}
 				pendingLabel={t`Deleting...`}
 				isPending={isStatusPending}
@@ -482,10 +500,17 @@ export function CommentInbox({
 					onBulkErrorReset();
 				}}
 				title={t`Delete Permanently?`}
-				description={plural(bulkDeleteIds.length, {
-					one: "Permanently delete # comment? This cannot be undone.",
-					other: "Permanently delete # comments? This cannot be undone.",
-				})}
+				description={
+					comments.some((comment) => comment.hasReplies && bulkDeleteIds.includes(comment.id))
+						? plural(bulkDeleteIds.length, {
+								one: "Permanently delete # comment and its replies? This cannot be undone.",
+								other: "Permanently delete # comments and their replies? This cannot be undone.",
+							})
+						: plural(bulkDeleteIds.length, {
+								one: "Permanently delete # comment? This cannot be undone.",
+								other: "Permanently delete # comments? This cannot be undone.",
+							})
+				}
 				confirmLabel={t`Delete`}
 				pendingLabel={t`Deleting...`}
 				isPending={isStatusPending}
@@ -505,7 +530,10 @@ export function CommentInbox({
 // Sub-components
 // ---------------------------------------------------------------------------
 
+const WEB_LINK = /\bhttps?:\/\/[^\s<>"']+/gi;
+
 interface CommentRowProps {
+	entryUrl?: string;
 	comment: AdminComment;
 	isSelected: boolean;
 	onToggle: () => void;
@@ -517,6 +545,7 @@ interface CommentRowProps {
 }
 
 function CommentRow({
+	entryUrl,
 	comment,
 	isSelected,
 	onToggle,
@@ -530,7 +559,9 @@ function CommentRow({
 	const author = comment.authorName;
 	const excerpt = comment.body.length > 120 ? comment.body.slice(0, 120) + "..." : comment.body;
 	const formattedDate = <bdi>{formatDate(new Date(comment.createdAt), i18n.locale)}</bdi>;
-	const collection = <span className={cellCodeClassName}>{comment.collection}</span>;
+	const collection = <bdi className={cellCodeClassName}>{comment.collection}</bdi>;
+	const entry = <CommentEntry comment={comment} url={entryUrl} />;
+	const links = comment.body.match(WEB_LINK)?.length ?? 0;
 
 	return (
 		<tr data-selected={isSelected || undefined}>
@@ -558,12 +589,49 @@ function CommentRow({
 				>
 					{excerpt}
 				</button>
+				{(comment.parentId || comment.hasReplies || links > 0) && (
+					<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-kumo-subtle">
+						{comment.parentId && (
+							<span className="flex items-center gap-1 min-w-0">
+								<ArrowBendUpLeft
+									aria-hidden="true"
+									className="size-3.5 shrink-0 rtl:-scale-x-100"
+								/>
+								<span dir="auto" className="wrap-anywhere">
+									{comment.parent ? (
+										<Trans>
+											In reply to <bdi>{comment.parent.authorName}</bdi>
+										</Trans>
+									) : (
+										t`Original comment unavailable`
+									)}
+								</span>
+							</span>
+						)}
+						{comment.hasReplies && (
+							<span className="inline-flex items-center gap-1">
+								<ChatTeardropText aria-hidden="true" />
+								{t`Has replies`}
+							</span>
+						)}
+						{links > 0 && (
+							<span className="inline-flex items-center gap-1">
+								<LinkSimple aria-hidden="true" />
+								<bdi>{plural(links, { one: "# link", other: "# links" })}</bdi>
+							</span>
+						)}
+					</div>
+				)}
 				<RowMeta priority="tertiary">
+					<div className="w-full">{entry}</div>
 					{collection}
 					{formattedDate}
 				</RowMeta>
 			</td>
-			<td {...tertiaryColumn}>{collection}</td>
+			<td {...tertiaryColumn} className="w-1/4">
+				{entry}
+				<div className="mt-0.5 text-xs text-kumo-subtle">{collection}</div>
+			</td>
 			<td className="whitespace-nowrap text-kumo-subtle" {...tertiaryColumn}>
 				{formattedDate}
 			</td>

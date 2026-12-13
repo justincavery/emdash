@@ -30,7 +30,7 @@ async function seedComment(
 	request: APIRequestContext,
 	baseUrl: string,
 	postId: string,
-	overrides: { body?: string; authorName?: string; authorEmail?: string } = {},
+	overrides: { body?: string; authorName?: string; authorEmail?: string; parentId?: string } = {},
 ) {
 	const res = await request.post(`${baseUrl}/_emdash/api/comments/posts/${postId}`, {
 		headers: {
@@ -41,11 +41,13 @@ async function seedComment(
 			body: overrides.body ?? "Test comment from E2E",
 			authorName: overrides.authorName ?? "E2E Tester",
 			authorEmail: overrides.authorEmail ?? "e2e@test.com",
+			parentId: overrides.parentId,
 		},
 	});
 	expect(res.ok()).toBe(true);
-	const json = (await res.json()) as { data: { status: string } };
+	const json = (await res.json()) as { data: { status: string; id: string } };
 	expect(json.data.status).toBe("pending");
+	return json.data.id;
 }
 
 /** Delete all comments currently in the admin inbox (best-effort cleanup). */
@@ -107,7 +109,7 @@ test.describe("Comments Moderation", () => {
 		});
 	});
 
-	test("displays seeded comments with author and body", async ({
+	test("links the post and shows the parent and replies in the moderation inbox", async ({
 		admin,
 		page,
 		request: anonymousRequest,
@@ -118,14 +120,14 @@ test.describe("Comments Moderation", () => {
 		// Clean slate
 		await cleanupComments(page, serverInfo.baseUrl, serverInfo.token);
 
-		// Seed two comments
-		await seedComment(anonymousRequest, serverInfo.baseUrl, postId, {
+		const parentId = await seedComment(anonymousRequest, serverInfo.baseUrl, postId, {
 			body: "First seeded comment",
 			authorName: "Alice Commenter",
 			authorEmail: "alice@test.com",
 		});
 		await seedComment(anonymousRequest, serverInfo.baseUrl, postId, {
 			body: "Second seeded comment",
+			parentId,
 			authorName: "Bob Commenter",
 			authorEmail: "bob@test.com",
 		});
@@ -134,32 +136,23 @@ test.describe("Comments Moderation", () => {
 		await admin.waitForShell();
 		await admin.waitForLoading();
 
-		// Comments land as "pending" by default (moderation: first_time or all).
-		// The Pending tab is the default view, so we should see them.
-		// If the collection auto-approves, check the Approved tab instead.
-		const approvedTab = page.locator('[role="tab"]', { hasText: "Approved" });
+		const reply = page.getByRole("row").filter({ hasText: "Second seeded comment" });
+		const title = reply.getByRole("link", { name: "First Post" });
+		await expect(title).toBeVisible();
+		await expect(title).toHaveAttribute("href", "/posts/first-post");
+		await expect(reply.getByText("In reply to Alice Commenter")).toBeVisible();
+		await reply.getByRole("button", { name: "Bob Commenter", exact: true }).click();
+		const panel = page.getByRole("dialog", { name: "Comment Detail" });
+		await expect(panel.getByText("First seeded comment")).toBeVisible();
+		await expect(panel.getByText("Second seeded comment")).toBeVisible();
+		await panel.getByRole("button", { name: "Close", exact: true }).click();
+		await expect(panel).toBeHidden();
 
-		// Try pending first -- if empty, check approved
-		let foundAlice = await page
-			.locator("text=Alice Commenter")
-			.isVisible({ timeout: 5000 })
-			.catch(() => false);
-
-		if (!foundAlice) {
-			// Comments may have been auto-approved
-			await approvedTab.click();
-			await admin.waitForLoading();
-			foundAlice = await page
-				.locator("text=Alice Commenter")
-				.isVisible({ timeout: 5000 })
-				.catch(() => false);
-		}
-
-		// At least one comment should be visible with author name and body
-		expect(foundAlice).toBe(true);
-		await expect(page.locator("text=First seeded comment").first()).toBeVisible();
-		await expect(page.locator("text=Bob Commenter").first()).toBeVisible();
-		await expect(page.locator("text=Second seeded comment").first()).toBeVisible();
+		await page.getByRole("button", { name: "Alice Commenter", exact: true }).click();
+		await expect(panel.getByRole("listitem").getByText("Bob Commenter")).toBeVisible();
+		await expect(panel.getByRole("listitem").getByText("Second seeded comment")).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(panel).toBeHidden();
 	});
 
 	test("approve a pending comment", async ({

@@ -14,6 +14,7 @@ import {
 	commentBulkBody,
 	commentBulkResponseSchema,
 	commentCountsResponseSchema,
+	commentDetailQuery,
 	commentListQuery,
 	commentSchema,
 	commentStatusBody,
@@ -2113,6 +2114,7 @@ const commentsPaths = {
 			summary: "Get a single comment",
 			tags: ["Comments"],
 			requestParams: {
+				query: commentDetailQuery,
 				path: z.object({ id: z.string().meta({ description: "Comment ID" }) }),
 			},
 			responses: {
@@ -2121,7 +2123,7 @@ const commentsPaths = {
 					content: { [JSON_CONTENT]: { schema: successEnvelope(commentSchema) } },
 				},
 				...authErrors,
-				...standardErrors(404, 500),
+				...standardErrors(400, 404, 500),
 			},
 		},
 		delete: {

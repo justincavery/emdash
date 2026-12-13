@@ -4,6 +4,7 @@
  * GET /_emdash/api/admin/comments - List comments (filterable by status, collection, search)
  */
 
+import { hasPermission } from "@emdash-cms/auth";
 import type { APIRoute } from "astro";
 
 import { requirePerm } from "#api/authorize.js";
@@ -32,6 +33,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
 		if (isParseError(query)) return query;
 
 		const result = await handleCommentInbox(emdash.db, {
+			includeEntries:
+				hasPermission(user, "content:read") && hasPermission(user, "content:read_drafts"),
 			status: query.status,
 			collection: query.collection,
 			search: query.search,

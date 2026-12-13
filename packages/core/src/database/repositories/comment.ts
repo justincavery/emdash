@@ -47,6 +47,25 @@ export interface Comment {
 	updatedAt: string;
 }
 
+export interface CommentPreview {
+	id: string;
+	authorName: string;
+	excerpt: string;
+	status: CommentStatus;
+	createdAt: string;
+}
+
+export interface InboxComment extends Comment {
+	parent: CommentPreview | null;
+	hasReplies: boolean;
+}
+
+function previewBody(column: "p.body" | "body") {
+	const body = sql.ref(column);
+	return sql<string>`CASE WHEN substr(${body}, 241, 1) <> ''
+		THEN substr(${body}, 1, 240) || '…' ELSE ${body} END`;
+}
+
 /** Public-facing comment shape — no private fields */
 export interface PublicComment {
 	id: string;
@@ -210,7 +229,7 @@ export class CommentRepository {
 	async findByStatus(
 		status: CommentStatus,
 		options: { collection?: string; search?: string; limit?: number; cursor?: string } = {},
-	): Promise<FindManyResult<Comment>> {
+	): Promise<FindManyResult<InboxComment>> {
 		const limit = clampLimit(options.limit);
 
 		let query = this.db.selectFrom("_emdash_comments").selectAll().where("status", "=", status);
@@ -248,16 +267,95 @@ export class CommentRepository {
 			.orderBy("id", "desc")
 			.limit(limit + 1);
 
-		const rows = await query.execute();
+		// Page the matching comments before looking up relatives. A parent can
+		// be in another status or outside the search results.
+		const rows = await this.db
+			.selectFrom(query.as("c"))
+			.leftJoin("_emdash_comments as p", (join) =>
+				join
+					.onRef("p.id", "=", "c.parent_id")
+					.onRef("p.id", "!=", "c.id")
+					.onRef("p.collection", "=", "c.collection")
+					.onRef("p.content_id", "=", "c.content_id"),
+			)
+			.selectAll("c")
+			.select([
+				"p.author_name as parent_author",
+				"p.created_at as parent_created",
+				"p.status as parent_status",
+				previewBody("p.body").$castTo<string | null>().as("parent_body"),
+				sql<boolean>`EXISTS (
+					SELECT 1 FROM _emdash_comments AS r
+					WHERE r.parent_id = c.id AND r.id != c.id
+					AND r.collection = c.collection AND r.content_id = c.content_id
+				)`.as("has_replies"),
+			])
+			.orderBy("c.created_at", "desc")
+			.orderBy("c.id", "desc")
+			.execute();
 		const hasMore = rows.length > limit;
-		const items = rows.slice(0, limit).map((r) => this.rowToComment(r));
+		const items = rows.slice(0, limit).map(
+			(row): InboxComment => ({
+				...this.rowToComment(row),
+				parent:
+					row.parent_id &&
+					row.parent_author !== null &&
+					row.parent_body !== null &&
+					row.parent_created !== null &&
+					row.parent_status !== null
+						? {
+								id: row.parent_id,
+								authorName: row.parent_author,
+								createdAt: row.parent_created,
+								status: row.parent_status as CommentStatus,
+								excerpt: row.parent_body,
+							}
+						: null,
+				hasReplies: Boolean(row.has_replies),
+			}),
+		);
 
-		const result: FindManyResult<Comment> = { items };
+		const result: FindManyResult<InboxComment> = { items };
 		if (hasMore && items.length > 0) {
 			const last = items.at(-1)!;
 			result.nextCursor = encodeCursor(last.createdAt, last.id);
 		}
 		return result;
+	}
+
+	async findReplyPreviews(
+		comment: Comment,
+		cursor?: string,
+	): Promise<FindManyResult<CommentPreview>> {
+		const limit = 10;
+		let query = this.db
+			.selectFrom("_emdash_comments")
+			.select(["id", "author_name", "created_at", "status", previewBody("body").as("body")])
+			.where("parent_id", "=", comment.id)
+			.where("id", "!=", comment.id)
+			.where("collection", "=", comment.collection)
+			.where("content_id", "=", comment.contentId);
+		if (cursor) {
+			const { orderValue, id } = decodeCursor(cursor);
+			query = query.where(sql<boolean>`(created_at, id) > (${orderValue}, ${id})`);
+		}
+		const rows = await query
+			.orderBy("created_at", "asc")
+			.orderBy("id", "asc")
+			.limit(limit + 1)
+			.execute();
+		const items = rows.slice(0, limit).map((row) => ({
+			id: row.id,
+			authorName: row.author_name,
+			createdAt: row.created_at,
+			status: row.status as CommentStatus,
+			excerpt: row.body,
+		}));
+		const last = items.at(-1);
+		return {
+			items,
+			nextCursor: rows.length > limit && last ? encodeCursor(last.createdAt, last.id) : undefined,
+		};
 	}
 
 	/** List non-trashed comments for capability-gated plugin administration. */

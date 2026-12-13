@@ -10,6 +10,8 @@ import type { APIRoute } from "astro";
 import { requirePerm } from "#api/authorize.js";
 import { apiError, handleError, unwrapResult } from "#api/error.js";
 import { handleCommentGet, handleCommentDelete } from "#api/handlers/comments.js";
+import { isParseError, parseQuery } from "#api/parse.js";
+import { commentDetailQuery } from "#api/schemas.js";
 import { invalidateRouteCache } from "#cache/route-cache.js";
 import { getCommentRouteCacheTags } from "#comments/route-cache.js";
 
@@ -18,7 +20,7 @@ export const prerender = false;
 /**
  * Get single comment detail (includes moderation_metadata)
  */
-export const GET: APIRoute = async ({ params, locals }) => {
+export const GET: APIRoute = async ({ params, locals, url }) => {
 	const { emdash, user } = locals;
 	const { id } = params;
 
@@ -34,7 +36,12 @@ export const GET: APIRoute = async ({ params, locals }) => {
 	if (denied) return denied;
 
 	try {
-		const result = await handleCommentGet(emdash.db, id);
+		const query = parseQuery(url, commentDetailQuery);
+		if (isParseError(query)) return query;
+		const result = await handleCommentGet(emdash.db, id, {
+			replies: query.replies === "1",
+			cursor: query.cursor,
+		});
 		return unwrapResult(result);
 	} catch (error) {
 		return handleError(error, "Failed to get comment", "COMMENT_GET_ERROR");

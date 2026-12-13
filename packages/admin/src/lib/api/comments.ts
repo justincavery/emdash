@@ -20,11 +20,28 @@ import {
 
 export type CommentStatus = "pending" | "approved" | "spam" | "trash";
 
+export interface CommentPreview {
+	id: string;
+	authorName: string;
+	excerpt: string;
+	status: CommentStatus;
+	createdAt: string;
+}
+
 export interface AdminComment {
 	id: string;
 	collection: string;
 	contentId: string;
 	parentId: string | null;
+	entry?: {
+		title: string;
+		slug: string | null;
+		locale: string;
+		status: string;
+		publishedAt: string | null;
+	} | null;
+	parent?: CommentPreview | null;
+	hasReplies?: boolean;
 	authorName: string;
 	authorEmail: string;
 	authorUserId: string | null;
@@ -75,6 +92,22 @@ export async function fetchComments(options?: {
 export async function fetchCommentCounts(): Promise<CommentCounts> {
 	const response = await apiFetch(apiPath`${API_BASE_PATH}/admin/comments/counts`);
 	return parseApiResponse<CommentCounts>(response, i18n._(msg`Failed to fetch comment counts`));
+}
+
+export async function fetchCommentReplies(
+	id: string,
+	cursor: string | undefined,
+	signal: AbortSignal,
+): Promise<FindManyResult<CommentPreview>> {
+	const response = await apiFetch(
+		withQuery(apiPath`${API_BASE_PATH}/admin/comments/${id}`, { replies: 1, cursor }),
+		{ signal },
+	);
+	const data = await parseApiResponse<{ replies: FindManyResult<CommentPreview> }>(
+		response,
+		i18n._(msg`Failed to fetch replies`),
+	);
+	return data.replies;
 }
 
 /**
